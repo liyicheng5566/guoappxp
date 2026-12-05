@@ -212,6 +212,20 @@ var JsSandbox = (function () {
     return String(source || '').replace(/^js:/, '');
   }
 
+  /// 源是否声明了独立演员接口（meta.features 含 cast）。
+  function supportsCast(source) {
+    var id = scriptIdOf(source);
+    if (!id) return false;
+    if (state.scriptId === id && state.meta && Array.isArray(state.meta.features)) {
+      return state.meta.features.indexOf('cast') >= 0;
+    }
+    for (var i = 0; i < state.sources.length; i++) {
+      if (state.sources[i].id !== id) continue;
+      return (state.sources[i].features || []).indexOf('cast') >= 0;
+    }
+    return false;
+  }
+
   function ensureWorker(source) {
     var id = scriptIdOf(source);
     if (!id) return Promise.reject(new Error('不是脚本源'));
@@ -605,6 +619,17 @@ var JsSandbox = (function () {
         return scriptDetail(source, payload.drama || {}).catch(function (error) {
           throw new Error(errorMessage(error));
         });
+      case 'cast': {
+        // 演员不挡选集：详情渲染完再单独来要一次。
+        var castDrama = payload.drama || {};
+        var castId = String(castDrama.sourceId || '').trim();
+        if (!castId && castDrama.id && String(castDrama.id).indexOf(':') !== -1) {
+          castId = String(castDrama.id).split(':').pop();
+        }
+        return scriptCast(source, castId).then(function (rows) {
+          return { items: rows };
+        });
+      }
       case 'person': {
         // 演员作品：透传脚本源的 person(id)，字段与 App 端对齐。
         var actorId = String(payload.id || '').trim();
@@ -766,6 +791,19 @@ var JsSandbox = (function () {
           return a.number - b.number;
         });
         return seasons;
+      })
+      .catch(function () {
+        return [];
+      });
+  }
+
+  /// 详情页演员单独补：脚本的 `cast(id)` 只取演员，不挡选集。
+  function scriptCast(source, sourceId) {
+    if (!sourceId) return Promise.resolve([]);
+    return invoke(source, 'cast', [sourceId])
+      .then(function (result) {
+        var rows = (result && result.cast) || (result && result.list) || [];
+        return castRows(rows);
       })
       .catch(function () {
         return [];
@@ -1391,6 +1429,7 @@ var JsSandbox = (function () {
     sourceNames: sourceNames,
     handles: handles,
     handlesDrama: handlesDrama,
+    supportsCast: supportsCast,
     handleRequest: handleRequest,
     handlePlay: handlePlay,
     render: render,
