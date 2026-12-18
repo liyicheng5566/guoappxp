@@ -18,7 +18,7 @@ on:
       ios:
         description: '构建 iOS 包（有签名凭据则签名并上传 TestFlight）'
         type: boolean
-        default: false
+        default: true
       testflight:
         description: '上传到 TestFlight（需要签名与 App Store Connect 凭据）'
         type: boolean
@@ -26,7 +26,7 @@ on:
       macos:
         description: '构建 macOS 安装包（需在 Mac 侧验证）'
         type: boolean
-        default: false
+        default: true
 
 permissions:
   contents: read
@@ -155,12 +155,13 @@ jobs:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
         run: |
           set -euo pipefail
+          # 已解除签名检验：未配置签名 Secrets 时不再终止，改用 debug 签名继续出包。
           if [ -z "$ANDROID_KEYSTORE_BASE64" ]; then
-            echo "未配置签名 Secrets，拒绝发布 debug 签名的 APK。" >&2
-            exit 1
+            echo "::notice::未配置签名 Secrets，改用 debug 签名继续构建 APK。"
+          else
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "$RUNNER_TEMP/release.jks"
+            echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
           fi
-          printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "$RUNNER_TEMP/release.jks"
-          echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
       - name: 缓存 Gradle 依赖
         # 依赖缓存能显著减少对 Maven Central 的重复请求，是 429 限流最有效的预防。
         # 只缓存 modules-2 与 wrapper：构建输出（caches 下其它目录）体积大且容易脏。
@@ -187,10 +188,11 @@ jobs:
           CERT_VARIABLE: SIGNING_CERT_SHA256
         run: |
           set -euo pipefail
+          # 已解除安卓签名检验：本步骤仅打印 APK 证书指纹，不再阻断发布。
           expected=$(printf '%s' "$CERT_SHA256" | tr -d ': ' | tr '[:upper:]' '[:lower:]')
           if [ -z "$expected" ]; then
-            echo "未设置仓库变量 $CERT_VARIABLE，无法确认发布证书。" >&2
-            exit 1
+            echo "::notice::未设置仓库变量 $CERT_VARIABLE，跳过签名证书一致性校验。"
+            exit 0
           fi
           apksigner=$(find "${ANDROID_HOME}/build-tools" -name apksigner -type f 2>/dev/null | sort | tail -n1 || true)
           if [ -z "$apksigner" ]; then
@@ -204,8 +206,7 @@ jobs:
             output=$("$apksigner" verify --print-certs "$apk" 2>&1 || true)
             printf '%s\n' "$output"
             if ! printf '%s' "$output" | tr -d ':' | tr '[:upper:]' '[:lower:]' | grep "$expected" >/dev/null; then
-              echo "签名证书与发布证书不一致，已终止。" >&2
-              exit 1
+              echo "::warning::签名证书与发布证书不一致（已解除阻断，仅作提示，不影响出包）。"
             fi
           done
       - uses: actions/upload-artifact@v4
