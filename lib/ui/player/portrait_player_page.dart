@@ -183,7 +183,7 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
           _dragging ||
           _session.paused ||
           _session.error != null ||
-          _session.loading && !_quietSwitch);
+          _session.starting && !_quietSwitch);
 
   void _lock() {
     if (_holding) _pressEnd();
@@ -568,7 +568,11 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
     final session = _session;
     final current = index == session.index;
     final player = current ? session.player : session.playerFor(index);
-    final waiting = player == null || current && session.loading;
+    // 只在该页还没有播放器时留空：首帧/加载遮罩盖在上面即可，不要因为
+    // starting 把 PlayerVideo 拆掉重建。Android 上视频纹理需要 Video 组件
+    // 先挂载、再由原生回调挂上 Surface，中途拆装会让画面一直黑屏只剩声音
+    // （横屏页一直是常驻挂载的，所以横屏视频不出现这个问题）。
+    final waiting = player == null;
     return Listener(
       onPointerSignal: _wheel,
       child: Stack(
@@ -593,7 +597,7 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
           FadePresence(
             duration: Motion.medium,
             child: current
-                ? session.loading
+                ? session.starting
                       ? PlaybackLoading(session: session)
                       : session.ready && session.stalled
                       ? const IgnorePointer(
